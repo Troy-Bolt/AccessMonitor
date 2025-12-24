@@ -9,6 +9,58 @@ var adminPass = Environment.GetEnvironmentVariable("ACCESSMONITOR_ADMIN_PASS");
 
 var events = new ConcurrentQueue<SensitiveEvent>();
 
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/admin"))
+    {
+        if (string.IsNullOrWhiteSpace(adminUser) || string.IsNullOrWhiteSpace(adminPass))
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await context.Response.WriteAsync("Admin credentials not configured");
+            return;
+        }
+
+        var auth = context.Request.Headers.Authorization.ToString();
+
+        if (string.IsNullOrWhiteSpace(auth) || !auth.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            context.Response.Headers.WWWAuthenticate = "Basic ";
+            return;
+        }
+
+        try
+        {
+            var encoded = auth["Basic ".Length..].Trim();
+            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
+
+            var parts = decoded.Split(':', 2);
+
+            if (parts.Length != 2)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+
+            if (parts[0] != adminUser || parts[1] != adminPass)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+
+        }
+        catch
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        await next();
+        return;
+    }
+   await next(); 
+});
+
 app.MapGet("/", () => "AccessMonitor is Running!");
 
 app.MapPost("/events", (CreateEventRequest req) =>
